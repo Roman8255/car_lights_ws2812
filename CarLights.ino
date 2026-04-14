@@ -386,6 +386,7 @@ String settingsToJson() {
   j += "\"contSpeed\":"   + String(settings.continuousSpeed)     + ",";
   j += "\"rainbowRange\":" + String(settings.rainbowHueRange)     + ",";
   j += "\"interiorLight\":" + String(interiorLightDetected ? 1 : 0) + ",";
+  j += "\"lockedCar\":"    + String(locked_car             ? 1 : 0) + ",";
   j += "\"dashOn\":"      + String(dashShouldBeOn ? 1 : 0)     + ",";
   j += "\"underOnNow\":"  + String(underShouldBeOn ? 1 : 0);
   j += "}";

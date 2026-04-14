@@ -31,6 +31,7 @@ header{display:flex;align-items:center;justify-content:space-between;padding:12p
 .sensor{display:flex;align-items:center;gap:6px;font-size:.75rem;color:var(--dim)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);transition:.3s}
 .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot.locked{background:var(--danger);box-shadow:0 0 8px var(--danger)}
 
 /* ===== CARD ===== */
 .card{background:var(--card);border:1px solid var(--border);
@@ -162,9 +163,15 @@ footer{text-align:center;padding:16px 0;font-size:.7rem;color:var(--muted)}
     </svg>
     <h1>CarLights</h1>
   </div>
-  <div class="sensor">
-    <span class="dot" id="sensorDot"></span>
-    <span id="sensorTxt">Interior</span>
+  <div style="display:flex;align-items:center;gap:14px">
+    <div class="sensor">
+      <span class="dot" id="lockDot"></span>
+      <span id="lockTxt">Unlocked</span>
+    </div>
+    <div class="sensor">
+      <span class="dot" id="sensorDot"></span>
+      <span id="sensorTxt">Interior</span>
+    </div>
   </div>
 </header>
 
@@ -365,6 +372,7 @@ function updateUI() {
 
   // Sensor indicator
   updateSensor();
+  updateLockStatus();
 
   // Profiles
   renderProfiles();
@@ -376,6 +384,14 @@ function updateSensor() {
   const on = !!S.interiorLight;
   d.classList.toggle('on', on);
   t.textContent = on ? 'Interior ON' : 'Interior';
+}
+
+function updateLockStatus() {
+  const d = document.getElementById('lockDot');
+  const t = document.getElementById('lockTxt');
+  const locked = !!S.lockedCar;
+  d.classList.toggle('locked', locked);
+  t.textContent = locked ? 'Locked' : 'Unlocked';
 }
 
 function updateCctPreview(k) {
@@ -554,7 +570,7 @@ async function init() {
     // Poll for status updates (sensor, etc.) every 2s
     setInterval(async ()=>{
       const ok = await fetchStatus();
-      if(ok) updateSensor();
+      if(ok) { updateSensor(); updateLockStatus(); }
     }, 2000);
   } else {
     document.getElementById('loader').innerHTML =
