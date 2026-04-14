@@ -250,6 +250,15 @@ footer{text-align:center;padding:16px 0;font-size:.7rem;color:var(--muted)}
     <label class="pill"><input type="radio" name="cont" value="0"><span>None</span></label>
     <label class="pill"><input type="radio" name="cont" value="1"><span>Breathing</span></label>
     <label class="pill"><input type="radio" name="cont" value="2"><span>Rainbow</span></label>
+    <label class="pill"><input type="radio" name="cont" value="3"><span>Color Cycle</span></label>
+  </div>
+  <div class="slider-grp" id="contSpeedRow" style="display:none;margin-top:14px">
+    <div class="lbl"><span>Speed</span><span class="val" id="contSpeedVal">5</span></div>
+    <input type="range" id="contSpeed" min="1" max="10" step="1" value="5">
+  </div>
+  <div class="slider-grp" id="rainbowRangeRow" style="display:none;margin-top:14px">
+    <div class="lbl"><span>Hue Range</span><span class="val" id="rainbowRangeVal">100 %</span></div>
+    <input type="range" id="rainbowRange" min="5" max="100" step="5" value="100">
   </div>
 </div>
 
@@ -344,6 +353,16 @@ function updateUI() {
   const ce = document.querySelector('input[name="cont"][value="'+S.contEffect+'"]');
   if(ce) ce.checked = true;
 
+  // Continuous speed
+  document.getElementById('contSpeed').value = S.contSpeed || 5;
+  document.getElementById('contSpeedVal').textContent = S.contSpeed || 5;
+
+  // Rainbow hue range
+  document.getElementById('rainbowRange').value = S.rainbowRange || 100;
+  document.getElementById('rainbowRangeVal').textContent = (S.rainbowRange || 100)+' %';
+
+  updateContRows(S.contEffect || 0);
+
   // Sensor indicator
   updateSensor();
 
@@ -383,6 +402,12 @@ function renderProfiles() {
 }
 
 // ======================= EVENT LISTENERS =======================
+function updateContRows(val) {
+  const v = parseInt(val);
+  document.getElementById('contSpeedRow').style.display    = v > 0  ? '' : 'none';
+  document.getElementById('rainbowRangeRow').style.display = v === 2 ? '' : 'none';
+}
+
 function bindEvents() {
   // Dash mode
   document.querySelectorAll('input[name="dashMode"]').forEach(r => {
@@ -457,7 +482,24 @@ function bindEvents() {
 
   // Continuous effect
   document.querySelectorAll('input[name="cont"]').forEach(r => {
-    r.addEventListener('change', ()=> sendParam('contEffect', r.value));
+    r.addEventListener('change', ()=> {
+      updateContRows(r.value);
+      sendParam('contEffect', r.value);
+    });
+  });
+
+  // Continuous speed
+  const cspd = document.getElementById('contSpeed');
+  cspd.addEventListener('input', function(){
+    document.getElementById('contSpeedVal').textContent = this.value;
+    sendDebounced('contSpeed', this.value);
+  });
+
+  // Rainbow hue range
+  const rrng = document.getElementById('rainbowRange');
+  rrng.addEventListener('input', function(){
+    document.getElementById('rainbowRangeVal').textContent = this.value+' %';
+    sendDebounced('rainbowRange', this.value);
   });
 
   // Preview button

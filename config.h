@@ -8,12 +8,12 @@
 #define INTERIOR_BACK_LIGHT_PIN   33    // Analog input – sníma zadné svetlo (nepoužíva sa, ale je připravené pro budoucí rozšíření)
 #define CONSOLE_BUTTON_PIN        34     // Tlačidlo pro přepínání profilů
 #define LED_CONVERTER_RELAY_PIN   22
-#define LOCK_DIODE_INPUT_PIN      23     // Detekce zámku dveří 
+#define LOCK_DIODE_INPUT_PIN      35     // Detekce zámku dveří 
 
 // ====== LED Counts ======
-#define NUM_LEDS_DASH       20
+#define NUM_LEDS_DASH       140
 #define NUM_LEDS_UNDER      40
-#define DASH_CENTER         10    // Stred pre efekty (medzi ľavou a pravou časťou)
+#define DASH_CENTER         70    // Stred pre efekty (medzi ľavou a pravou časťou)
 #define UNDER_CENTER        20
 
 // ====== Interior Light Detection ======
@@ -50,10 +50,11 @@ enum TransitionEffect : uint8_t {
 
 // ====== Continuous Effect (bežiaci efekt) ======
 enum ContinuousEffect : uint8_t {
-  CONT_NONE      = 0,
-  CONT_BREATHING = 1,    // Dýchanie
-  CONT_RAINBOW   = 2,    // Dúha
-  CONT_COUNT     = 3
+  CONT_NONE        = 0,
+  CONT_BREATHING   = 1,    // Dýchanie
+  CONT_RAINBOW     = 2,    // Dúhy (rozprestreno po páse)
+  CONT_SOLID_HUE   = 3,    // Všetky LEDky rovnaká farba, cykluje cez spektrum
+  CONT_COUNT       = 4
 };
 
 // ====== Dash Mode ======
@@ -77,6 +78,8 @@ struct LightSettings {
   uint8_t  transitionEffect;    // TransitionEffect
   uint16_t transitionDuration;  // ms (100-5000)
   uint8_t  continuousEffect;    // ContinuousEffect
+  uint8_t  continuousSpeed;     // 1-10 (rýchlosť breathing/rainbow)
+  uint8_t  rainbowHueRange;     // 5-100 % (šírka zobrazeného HUE spektra)
 };
 
 // ====== Profiles ======
@@ -100,7 +103,9 @@ const LightSettings DEFAULT_SETTINGS = {
   4500,             // cctKelvin
   EFF_LINEAR,       // transitionEffect
   800,              // transitionDuration
-  CONT_NONE         // continuousEffect
+  CONT_NONE,        // continuousEffect
+  5,                // continuousSpeed (1-10)
+  100               // rainbowHueRange (100 = celé spektrum)
 };
 
 // ====== Animation State ======

@@ -47,8 +47,25 @@ bool    dashFadeActive   = false;
 uint8_t dashFadeFromBri  = 0;
 uint8_t dashFadeToBri    = 0;
 
+// Posledný skutočne zobrazený jas (pre plynulé vypnutie bez skoku)
+uint8_t dashActiveBri  = 0;
+uint8_t underActiveBri = 0;
+
 bool locked_car = false;
 volatile uint32_t lockPulseCount = 0;  // inkrementované v ISR
+bool prevLockedCar = false;
+
+// ==================== LOCK FSM ====================
+enum LockFsmState {
+  LOCK_FSM_IDLE,            // normálna prevádzka
+  LOCK_FSM_WAIT_RELAY_OFF,  // zamknuté: strip → OFF, čakáme 2s → relay LOW
+  LOCK_FSM_LOCKED,          // plne zamknuté (relay LOW)
+  LOCK_FSM_WAIT_RESTORE,    // odomknuté: relay HIGH, čakáme 2s → obnov dashMode
+};
+
+LockFsmState lockFsmState   = LOCK_FSM_IDLE;
+uint32_t     lockFsmTimerMs = 0;
+int          savedDashMode  = DASH_OFF;
 
 // Cieľový stav pásov
 bool dashShouldBeOn  = false;
@@ -255,7 +272,8 @@ void updateAnimation(AnimState& a) {
 // ==================== LED UPDATE ====================
 
 void updateStrip(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
-                 AnimState& anim, bool shouldBeOn, uint8_t brightness) {
+                 AnimState& anim, bool shouldBeOn, uint8_t brightness,
+                 bool mirroredCenter = false) {
 
   if (anim.active) {
     // Prebieha animácia; pri crossfade používame vždy dopredný čas (p=progress)
@@ -273,10 +291,14 @@ void updateStrip(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
         else if (eff == EFF_WAVE)       invertSpatial = true;
       }
       applyTransition(strip, numLeds, centerIdx, color, p,
-                      eff, base, invertSpatial);
+                      eff, base, invertSpatial, mirroredCenter);
     } else {
-      applyTransition(strip, numLeds, centerIdx, color, p,
-                      (TransitionEffect)settings.transitionEffect, 0, false);
+      // Pri vypínaní začneme z posledného skutočne zobrazeného jasu (nie z nového dashBri)
+      uint32_t fromColor = anim.turningOn ? color
+        : getTargetColor(settings, (&strip == &strip_dash) ? dashActiveBri : underActiveBri);
+      applyTransition(strip, numLeds, centerIdx, fromColor, p,
+                      (TransitionEffect)settings.transitionEffect, 0, false,
+                      mirroredCenter);
     }
 
   } else if (shouldBeOn) {
@@ -286,10 +308,14 @@ void updateStrip(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
 
     switch (settings.continuousEffect) {
       case CONT_BREATHING:
-        applyBreathing(strip, numLeds, color, now);
+        applyBreathing(strip, numLeds, color, now, settings.continuousSpeed);
         break;
       case CONT_RAINBOW:
-        applyRainbow(strip, numLeds, brightness, now);
+        applyRainbow(strip, numLeds, brightness, now, mirroredCenter, centerIdx,
+                     settings.continuousSpeed, settings.rainbowHueRange);
+        break;
+      case CONT_SOLID_HUE:
+        applySolidHue(strip, numLeds, brightness, now, settings.continuousSpeed);
         break;
       default:
         for (int i = 0; i < numLeds; i++) strip.setPixelColor(i, color);
@@ -323,8 +349,12 @@ void updateLEDs() {
     dashFadeActive = false;
   }
 
+  // Ulož aktuálny jas kým sú pásy zapnuté – použije sa pri vypínaní
+  if (dashShouldBeOn)  dashActiveBri  = dashBri;
+  if (underShouldBeOn) underActiveBri = underBri;
+
   updateStrip(strip_dash,  NUM_LEDS_DASH,  DASH_CENTER,
-              dashAnim,  dashShouldBeOn,  dashBri);
+              dashAnim,  dashShouldBeOn,  dashBri,  true);   // mirroredCenter: 69→0 | 70→139
   updateStrip(strip_under, NUM_LEDS_UNDER, UNDER_CENTER,
               underAnim, underShouldBeOn, underBri);
 }
@@ -345,6 +375,8 @@ String settingsToJson() {
   j += "\"effect\":"      + String(settings.transitionEffect)   + ",";
   j += "\"duration\":"    + String(settings.transitionDuration) + ",";
   j += "\"contEffect\":"  + String(settings.continuousEffect)   + ",";
+  j += "\"contSpeed\":"   + String(settings.continuousSpeed)     + ",";
+  j += "\"rainbowRange\":" + String(settings.rainbowHueRange)     + ",";
   j += "\"interiorLight\":" + String(interiorLightDetected ? 1 : 0) + ",";
   j += "\"dashOn\":"      + String(dashShouldBeOn ? 1 : 0)     + ",";
   j += "\"underOnNow\":"  + String(underShouldBeOn ? 1 : 0);
@@ -385,7 +417,9 @@ void handleSet() {
   if (server.hasArg("cctK"))        settings.cctKelvin           = server.arg("cctK").toInt();
   if (server.hasArg("effect"))      settings.transitionEffect    = server.arg("effect").toInt();
   if (server.hasArg("duration"))    settings.transitionDuration  = server.arg("duration").toInt();
-  if (server.hasArg("contEffect"))  settings.continuousEffect    = server.arg("contEffect").toInt();
+  if (server.hasArg("contEffect"))    settings.continuousEffect  = server.arg("contEffect").toInt();
+  if (server.hasArg("contSpeed"))     settings.continuousSpeed   = constrain(server.arg("contSpeed").toInt(), 1, 10);
+  if (server.hasArg("rainbowRange"))  settings.rainbowHueRange   = constrain(server.arg("rainbowRange").toInt(), 5, 100);
 
   markDirty();
   server.send(200, "application/json", settingsToJson());
@@ -509,6 +543,7 @@ void setup() {
   pinMode(INTERIOR_BACK_LIGHT_PIN, INPUT);
   pinMode(CONSOLE_BUTTON_PIN, INPUT);
   pinMode(LED_CONVERTER_RELAY_PIN, OUTPUT);
+  digitalWrite(LED_CONVERTER_RELAY_PIN, HIGH);  // relé zapnuté hneď po štarte
   pinMode(LOCK_DIODE_INPUT_PIN, INPUT);
 
   // Prerušovanie na nábežnú hranu červenej diódy vo dverách
@@ -552,24 +587,101 @@ void setup() {
   Serial.println("============================\n");
 }
 
+// ==================== LOCK STATE MACHINE ====================
+
+void handleLockState() {
+  bool lockedChanged = (locked_car != prevLockedCar);
+  prevLockedCar = locked_car;
+
+  switch (lockFsmState) {
+
+    case LOCK_FSM_IDLE:
+      if (lockedChanged && locked_car) {
+        // Auto práve zamknuté: ulož dashMode, vypni strip, spusti časovač
+        savedDashMode     = settings.dashMode;
+        settings.dashMode = DASH_OFF;
+        markDirty();
+        lockFsmTimerMs    = millis();
+        lockFsmState      = LOCK_FSM_WAIT_RELAY_OFF;
+        Serial.printf("[LOCK] Zamknuté – savedDashMode=%d, strip→OFF, relay LOW za 2s\n", savedDashMode);
+      }
+      break;
+
+    case LOCK_FSM_WAIT_RELAY_OFF:
+      if (millis() - lockFsmTimerMs >= 2000) {
+        digitalWrite(LED_CONVERTER_RELAY_PIN, LOW);
+        server.stop();
+        MDNS.end();
+        WiFi.mode(WIFI_OFF);          // vypni WiFi rádio
+        setCpuFrequencyMhz(80);       // zníž CPU: 240 → 80 MHz
+        lockFsmState = LOCK_FSM_LOCKED;
+        Serial.println("[LOCK] Relay OFF | WiFi OFF | CPU 80 MHz");
+      }
+      // Ak by sa medzitým odomklo, resetuj
+      if (lockedChanged && !locked_car) {
+        settings.dashMode = savedDashMode;
+        markDirty();
+        lockFsmState = LOCK_FSM_IDLE;
+        Serial.println("[LOCK] Odomknuté skôr ako relay LOW – obnovujem");
+      }
+      break;
+
+    case LOCK_FSM_LOCKED:
+      if (lockedChanged && !locked_car) {
+        // Odomknuté: obnov CPU, zapni relay, reštartuj WiFi AP + web server
+        setCpuFrequencyMhz(240);      // obnov CPU: 80 → 240 MHz
+        digitalWrite(LED_CONVERTER_RELAY_PIN, HIGH);
+        WiFi.mode(WIFI_AP);
+        WiFi.softAP(AP_SSID, AP_PASSWORD, AP_CHANNEL, 0, AP_MAX_CONN);
+        delay(100);
+        if (MDNS.begin("carlights")) {
+          MDNS.addService("http", "tcp", 80);
+        }
+        setupWebServer();
+        lockFsmTimerMs = millis();
+        lockFsmState   = LOCK_FSM_WAIT_RESTORE;
+        Serial.println("[LOCK] Odomknuté – CPU 240 MHz | relay HIGH | WiFi AP ON | strip obnov za 2s");
+      }
+      break;
+
+    case LOCK_FSM_WAIT_RESTORE:
+      if (millis() - lockFsmTimerMs >= 2000) {
+        settings.dashMode = savedDashMode;
+        markDirty();
+        lockFsmState = LOCK_FSM_IDLE;
+        Serial.printf("[LOCK] Strip obnovený – dashMode=%d\n", savedDashMode);
+      }
+      break;
+  }
+}
+
 // ==================== LOOP ====================
 
 void main_loop() {
-  
-  // 1. Web server
-  server.handleClient();
+  static uint32_t windowStartMs = millis();
+  uint32_t now = millis();
+  if (now - windowStartMs >= 2000) {
+    noInterrupts();
+    uint32_t pulses = lockPulseCount;
+    lockPulseCount  = 0;
+    interrupts();
+    locked_car    = (pulses >= 1);
+    windowStartMs = now;
+  }
 
-  // 2. Senzor interiérového svetla
-  readInteriorLight();
+  handleLockState();      // 0. Lock/Unlock FSM
 
-  // 2b. Tlačidlo – krátky/ dlhy stisk
-  handleButton();
+  // Keď je auto zamknuté: WiFi aj relay sú vypnuté – len čakáme na impulz
+  if (lockFsmState == LOCK_FSM_LOCKED) {
+    delay(50);  // 20 Hz stačí, šetrí energiu
+    return;
+  }
 
-  // 3. Aktualizuj cieľové stavy pásov
-  updateStripTargets();
-
-  // 4. Aktualizuj LED pásy (animácia + efekty)
-  updateLEDs();
+  server.handleClient();  // 1. Web server
+  readInteriorLight();    // 2. Senzor interiérového svetla
+  handleButton();         // 2b. Tlačidlo – krátky/ dlhy stisk
+  updateStripTargets();   // 3. Aktualizuj cieľové stavy pásov
+  updateLEDs();           // 4. Aktualizuj LED pásy (animácia + efekty)
 
   // 5. Oneskorené ukladanie nastavení do NVS
   if (settingsDirty && (millis() - settingsDirtyMs > SAVE_DELAY_MS)) {
@@ -581,12 +693,8 @@ void main_loop() {
 }
 
 
-bool stateRelay = false;
-
-
 void test_loop() {
   static uint32_t windowStartMs = millis();
-  static uint32_t lastRelayToggleMs = 0;
 
   uint32_t now = millis();
 
@@ -610,11 +718,7 @@ void test_loop() {
     windowStartMs = now;
   }
 
-  if (now - lastRelayToggleMs >= 3000) {
-    stateRelay = !stateRelay;
-    digitalWrite(LED_CONVERTER_RELAY_PIN, stateRelay);
-    lastRelayToggleMs = now;
-  }
+  digitalWrite(LED_CONVERTER_RELAY_PIN, !locked_car ? HIGH : LOW);
 
   delay(10);
 }

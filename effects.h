@@ -73,9 +73,12 @@ uint32_t getTargetColor(const LightSettings& s, uint8_t brightness) {
 
 // ==================== TRANSITION EFFECTS ====================
 
+// mirroredCenter = true: fyzicky pás je zapojený 69→0 | 70→139
+//   (index 0 aj 70 sú pri konektore v strede; hrany sú 0 a 139)
 void applyTransition(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
                      uint32_t targetColor, float progress, TransitionEffect effect,
-                     uint32_t baseColor = 0, bool invertSpatial = false) {
+                     uint32_t baseColor = 0, bool invertSpatial = false,
+                     bool mirroredCenter = false) {
   // Clamp
   if (progress <= 0.0f) {
     for (int i = 0; i < numLeds; i++) strip.setPixelColor(i, baseColor);
@@ -107,10 +110,13 @@ void applyTransition(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
 
     // --- Od stredu von ---
     case EFF_FROM_CENTER: {
-      float maxDist = (float)max(centerIdx, numLeds - 1 - centerIdx);
+      float maxDist = mirroredCenter ? (float)centerIdx
+                     : (float)max(centerIdx, numLeds - 1 - centerIdx);
       float reach   = progress * (maxDist + 3.0f);
       for (int i = 0; i < numLeds; i++) {
-        float dist = fabsf((float)i - (float)centerIdx);
+        float dist = mirroredCenter
+          ? (i < centerIdx ? (float)i : (float)(i - centerIdx))
+          : fabsf((float)i - (float)centerIdx);
         if (dist <= reach) {
           float edge = min(1.0f, reach - dist);
           uint8_t mix = (uint8_t)(edge * 255);
@@ -124,10 +130,13 @@ void applyTransition(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
 
     // --- Od krajov do stredu ---
     case EFF_FROM_EDGES: {
-      float maxDist = (float)(numLeds / 2);
+      float maxDist = mirroredCenter ? (float)centerIdx
+                     : (float)(numLeds / 2);
       float reach   = progress * (maxDist + 3.0f);
       for (int i = 0; i < numLeds; i++) {
-        float distFromEdge = (float)min(i, numLeds - 1 - i);
+        float distFromEdge = mirroredCenter
+          ? (i < centerIdx ? (float)(centerIdx - 1 - i) : (float)(numLeds - 1 - i))
+          : (float)min(i, numLeds - 1 - i);
         if (distFromEdge <= reach) {
           float edge = min(1.0f, reach - distFromEdge);
           uint8_t mix = (uint8_t)(edge * 255);
@@ -143,7 +152,13 @@ void applyTransition(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
     case EFF_WAVE: {
       int headPos = (int)(progress * (float)(numLeds + 4)) - 2;
       for (int i = 0; i < numLeds; i++) {
-        int idx = invertSpatial ? (numLeds - 1 - i) : i;
+        // mirroredCenter: fyzická poloha: ľavá hrana=0, pravá hrana=numLeds-1
+        //   strip index i < centerIdx  → physPos = centerIdx-1-i
+        //   strip index i >= centerIdx → physPos = i
+        int physPos = mirroredCenter
+          ? (i < centerIdx ? (centerIdx - 1 - i) : i)
+          : i;
+        int idx = invertSpatial ? (numLeds - 1 - physPos) : physPos;
         if (idx < headPos - 2) {
           // Za vlnou – cieľová farba (plne zmixovaná)
           strip.setPixelColor(i, blendColors(baseColor, targetColor, 255));
@@ -177,8 +192,9 @@ void applyTransition(Adafruit_NeoPixel& strip, int numLeds, int centerIdx,
 
 // Dýchanie – sinusoida jasu
 void applyBreathing(Adafruit_NeoPixel& strip, int numLeds,
-                    uint32_t baseColor, uint32_t timeMs) {
-  float phase  = (float)(timeMs % 3000) / 3000.0f;
+                    uint32_t baseColor, uint32_t timeMs, uint8_t speed = 5) {
+  uint32_t periodMs = 10000 / max((uint8_t)1, speed);   // speed=1:10s, speed=5:2s, speed=10:1s
+  float phase  = (float)(timeMs % periodMs) / (float)periodMs;
   float breath = (sinf(phase * 2.0f * PI) + 1.0f) / 2.0f;   // 0.0–1.0
   breath = 0.15f + breath * 0.85f;                            // min jas 15 %
   uint32_t c = scaleColor(baseColor, (uint8_t)(breath * 255));
@@ -187,13 +203,32 @@ void applyBreathing(Adafruit_NeoPixel& strip, int numLeds,
 
 // Dúha
 void applyRainbow(Adafruit_NeoPixel& strip, int numLeds,
-                  uint8_t brightness, uint32_t timeMs) {
-  uint16_t baseHue = (uint16_t)((timeMs / 12) % 65536);
+                  uint8_t brightness, uint32_t timeMs,
+                  bool mirroredCenter = false, int centerIdx = 0,
+                  uint8_t speed = 5, uint8_t hueRange = 100) {
+  // speed: 1=~9s/cyklus, 5=~1.9s, 10=~0.9s
+  uint16_t baseHue  = (uint16_t)(((uint32_t)timeMs * speed * 7UL) % 65536UL);
+  // hueRange: 5-100 %; 100 = celé spektrum (65536 krokov)
+  uint16_t hueSpan  = (uint16_t)((uint32_t)65536 * hueRange / 100);
   for (int i = 0; i < numLeds; i++) {
-    uint16_t hue = baseHue + (uint16_t)((uint32_t)i * 65536 / numLeds);
+    // Fyzická pozícia: pri mirroredCenter je ľavá strana zapojená odzadu
+    //   i < centerIdx → physPos = centerIdx-1-i  (i=69→0, i=0→69)
+    //   i >= centerIdx → physPos = i              (i=70→70, i=139→139)
+    int physPos = (mirroredCenter && centerIdx > 0 && i < centerIdx)
+                  ? (centerIdx - 1 - i)
+                  : i;
+    uint16_t hue = baseHue + (uint16_t)((uint32_t)physPos * hueSpan / numLeds);
     uint32_t c   = Adafruit_NeoPixel::ColorHSV(hue, 255, brightness);
     strip.setPixelColor(i, Adafruit_NeoPixel::gamma32(c));
   }
+}
+
+// Single color – všetky LEDky rovnaká farba, pomaly cykluje spektrum
+void applySolidHue(Adafruit_NeoPixel& strip, int numLeds,
+                   uint8_t brightness, uint32_t timeMs, uint8_t speed = 5) {
+  uint16_t hue = (uint16_t)(((uint32_t)timeMs * speed * 7UL) % 65536UL);
+  uint32_t c   = Adafruit_NeoPixel::gamma32(Adafruit_NeoPixel::ColorHSV(hue, 255, brightness));
+  for (int i = 0; i < numLeds; i++) strip.setPixelColor(i, c);
 }
 
 #endif // EFFECTS_H
