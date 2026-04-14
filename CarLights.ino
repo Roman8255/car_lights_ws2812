@@ -54,6 +54,8 @@ uint8_t underActiveBri = 0;
 bool locked_car = false;
 volatile uint32_t lockPulseCount = 0;  // inkrementované v ISR
 bool prevLockedCar = false;
+uint32_t lastLockPulseMs = 0;          // čas posledného impulzu z LOCK_DIODE_INPUT_PIN
+const uint32_t LOCK_PULSE_TIMEOUT_MS = 4200;  // bez impulzu 4.2 s = odomknuté (>2× interval 2s)
 
 // ==================== LOCK FSM ====================
 enum LockFsmState {
@@ -145,8 +147,14 @@ void loadProfiles() {
 void startAnimation(AnimState& a, bool turningOn);
 
 // ISR pre červenú LOCK diódu – počíta nábežné hrany
+// Debounce 50 ms: odmietne šumové pulzy z ADC (GPIO32/33 na rovnakom ADC1 bloku)
 void IRAM_ATTR lockDiodeISR() {
-  lockPulseCount++;
+  static uint32_t lastPulseMs = 0;
+  uint32_t now = millis();
+  if (now - lastPulseMs >= 50) {
+    lockPulseCount++;
+    lastPulseMs = now;
+  }
 }
 
 void readInteriorLight() {
@@ -658,16 +666,18 @@ void handleLockState() {
 // ==================== LOOP ====================
 
 void main_loop() {
-  static uint32_t windowStartMs = millis();
   uint32_t now = millis();
-  if (now - windowStartMs >= 2000) {
-    noInterrupts();
-    uint32_t pulses = lockPulseCount;
-    lockPulseCount  = 0;
-    interrupts();
-    locked_car    = (pulses >= 1);
-    windowStartMs = now;
-  }
+
+  // Odčítaj a okamžite resetuj ISR počítadlo (každý cyklus ~5 ms)
+  noInterrupts();
+  uint32_t pulses = lockPulseCount;
+  lockPulseCount  = 0;
+  interrupts();
+  if (pulses > 0) lastLockPulseMs = now;
+
+  // Zamknuté = impulz videný za posledných LOCK_PULSE_TIMEOUT_MS (5 s > 2× interval 2s)
+  // lastLockPulseMs == 0 → žiadny impulz od štartu → odomknuté
+  locked_car = (lastLockPulseMs > 0) && (now - lastLockPulseMs < LOCK_PULSE_TIMEOUT_MS);
 
   handleLockState();      // 0. Lock/Unlock FSM
 
@@ -694,28 +704,27 @@ void main_loop() {
 
 
 void test_loop() {
-  static uint32_t windowStartMs = millis();
-
   uint32_t now = millis();
 
-  // Každé 2 sekundy odčítaj počet impulzov z ISR a vyhodnoť
-  if (now - windowStartMs >= 2000) {
-    noInterrupts();
-    uint32_t pulses = lockPulseCount;
-    lockPulseCount  = 0;
-    interrupts();
+  noInterrupts();
+  uint32_t pulses = lockPulseCount;
+  lockPulseCount  = 0;
+  interrupts();
+  if (pulses > 0) lastLockPulseMs = now;
 
-    // Pre debug: reálne hodnoty uvidíš v Serial monitore a podľa
-    // nameraného počtu impulzov si nastavíme logiku locked_car.
-    locked_car = (pulses >= 1);  // zatiaľ: aspoň 1 blik za 2s = zamknuté
+  locked_car = (lastLockPulseMs > 0) && (now - lastLockPulseMs < LOCK_PULSE_TIMEOUT_MS);
 
-    Serial.printf("[LOCK] pulses(2s)=%u locked_car=%d raw=%d\n",
-                  pulses, locked_car ? 1 : 0, digitalRead(LOCK_DIODE_INPUT_PIN));
+  // Každé 2 sekundy vypíš debug info
+  static uint32_t debugMs = 0;
+  if (now - debugMs >= 2000) {
+    debugMs = now;
+    Serial.printf("[LOCK] pulses=%u locked_car=%d lastPulse=%ums ago raw=%d\n",
+                  pulses, locked_car ? 1 : 0,
+                  lastLockPulseMs > 0 ? now - lastLockPulseMs : 0,
+                  digitalRead(LOCK_DIODE_INPUT_PIN));
     Serial.println("pin log 32: " + String(analogRead(INTERIOR_LIGHT_PIN)));
     Serial.println("pin log 33: " + String(analogRead(INTERIOR_BACK_LIGHT_PIN)));
     Serial.println("pin log 34: " + String(analogRead(CONSOLE_BUTTON_PIN)));
-
-    windowStartMs = now;
   }
 
   digitalWrite(LED_CONVERTER_RELAY_PIN, !locked_car ? HIGH : LOW);
