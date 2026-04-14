@@ -403,10 +403,68 @@ String profilesToJson() {
   return j;
 }
 
+// ==================== DEBUG JSON ====================
+
+String debugToJson() {
+  uint32_t now = millis();
+  String j = "{";
+
+  // System
+  j += "\"uptime\":"      + String(now)                              + ",";
+  j += "\"cpuMhz\":"      + String(getCpuFrequencyMhz())             + ",";
+  j += "\"freeHeap\":"    + String(ESP.getFreeHeap())                + ",";
+  j += "\"wifiClients\":" + String(WiFi.softAPgetStationNum())       + ",";
+
+  // Lock
+  j += "\"lockedCar\":"        + String(locked_car ? 1 : 0)         + ",";
+  j += "\"lockFsmState\":"     + String((int)lockFsmState)           + ",";
+  j += "\"msSinceLastPulse\":" + String(lastLockPulseMs > 0
+                                          ? (int32_t)(now - lastLockPulseMs)
+                                          : -1)                      + ",";
+
+  // Sensor
+  j += "\"interiorLight\":" + String(interiorLightDetected ? 1 : 0) + ",";
+
+  // GPIO pins (analogRead len na ADC vstupoch, lock diode iba digitalRead)
+  j += "\"pin32adc\":" + String(analogRead(INTERIOR_LIGHT_PIN))      + ",";
+  j += "\"pin33adc\":" + String(analogRead(INTERIOR_BACK_LIGHT_PIN)) + ",";
+  j += "\"pin34dig\":" + String(digitalRead(CONSOLE_BUTTON_PIN))     + ",";
+  j += "\"pin35dig\":" + String(digitalRead(LOCK_DIODE_INPUT_PIN))   + ",";
+  j += "\"relayOut\":" + String(digitalRead(LED_CONVERTER_RELAY_PIN))+ ",";
+
+  // LED strips
+  j += "\"dashShouldBeOn\":"    + String(dashShouldBeOn  ? 1 : 0)   + ",";
+  j += "\"underShouldBeOn\":"   + String(underShouldBeOn ? 1 : 0)   + ",";
+  j += "\"dashActiveBri\":"     + String(dashActiveBri)              + ",";
+  j += "\"underActiveBri\":"    + String(underActiveBri)             + ",";
+  j += "\"dashAnimActive\":"    + String(dashAnim.active  ? 1 : 0)  + ",";
+  j += "\"dashAnimProgress\":"  + String(dashAnim.progress,  3)     + ",";
+  j += "\"dashFadeActive\":"    + String(dashFadeActive    ? 1 : 0) + ",";
+  j += "\"underAnimActive\":"   + String(underAnim.active  ? 1 : 0) + ",";
+  j += "\"underAnimProgress\":" + String(underAnim.progress, 3)     + ",";
+
+  // Settings
+  j += "\"dashMode\":"      + String(settings.dashMode)             + ",";
+  j += "\"underOn\":"       + String(settings.underOn)              + ",";
+  j += "\"contEffect\":"    + String(settings.continuousEffect)     + ",";
+  j += "\"settingsDirty\":" + String(settingsDirty ? 1 : 0);
+
+  j += "}";
+  return j;
+}
+
 // ==================== WEB SERVER HANDLERS ====================
 
 void handleRoot() {
   server.send(200, "text/html", HTML_PAGE);
+}
+
+void handleDebugPage() {
+  server.send(200, "text/html", HTML_DEBUG);
+}
+
+void handleDebugApi() {
+  server.send(200, "application/json", debugToJson());
 }
 
 void handleStatus() {
@@ -529,9 +587,11 @@ void handleProfileDelete() {
 
 void setupWebServer() {
   server.on("/",                handleRoot);
+  server.on("/debug",           handleDebugPage);
   server.on("/api/status",      handleStatus);
   server.on("/api/set",         handleSet);
   server.on("/api/preview",     handlePreview);
+  server.on("/api/debug",       handleDebugApi);
   server.on("/api/profile/save",   handleProfileSave);
   server.on("/api/profile/load",   handleProfileLoad);
   server.on("/api/profile/delete", handleProfileDelete);

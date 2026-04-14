@@ -584,4 +584,179 @@ init();
 </html>
 )rawliteral";
 
+const char HTML_DEBUG[] PROGMEM = R"rawliteral(
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CarLights Debug</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#080810;--card:#111128;--border:#1c1c3c;--accent:#00b4d8;
+  --txt:#e0e0ee;--dim:#6666aa;--muted:#44446a;
+  --ok:#00e676;--danger:#ff4444;--warn:#ffaa00}
+body{font-family:monospace;background:var(--bg);color:var(--txt);
+  padding:16px;font-size:.85rem;max-width:520px;margin:0 auto}
+.hdr{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.hdr a{color:var(--dim);text-decoration:none;font-size:.8rem;
+  border:1px solid var(--border);padding:5px 10px;border-radius:6px}
+.hdr a:active{background:var(--card)}
+.hdr h1{color:var(--accent);font-size:.95rem;flex:1}
+.ts{font-size:.7rem;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--border);
+  border-radius:10px;padding:14px;margin-bottom:10px}
+.card h2{font-size:.62rem;text-transform:uppercase;letter-spacing:1.6px;
+  color:var(--dim);margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;
+  padding:5px 0;border-bottom:1px solid #0d0d20;font-size:.82rem}
+.row:last-child{border-bottom:none}
+.k{color:var(--dim);margin-right:8px}
+.v{font-weight:600;text-align:right}
+.ok{color:var(--ok)}.danger{color:var(--danger)}.warn{color:var(--warn)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;
+  background:var(--muted);margin-left:6px;vertical-align:middle;transition:.3s}
+.dot.ok{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.dot.danger{background:var(--danger);box-shadow:0 0 6px var(--danger)}
+.dot.warn{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+#err{color:var(--danger);font-size:.75rem;margin-bottom:8px;min-height:16px}
+.bar{height:4px;border-radius:2px;background:#1a1a3a;margin-top:5px}
+.bar-fill{height:100%;border-radius:2px;background:var(--accent);transition:width .3s}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <a href="/">&#8592; Back</a>
+  <h1>Debug Console</h1>
+  <span class="ts" id="ts">&#8212;</span>
+</div>
+<div id="err"></div>
+<div id="dbg"><div style="color:var(--dim);padding:20px 0;text-align:center">Loading...</div></div>
+
+<script>
+const FSM=['IDLE','WAIT_RELAY_OFF','LOCKED','WAIT_RESTORE'];
+const DASH=['OFF','ON','AUTO'];
+const CONT=['None','Breathing','Rainbow','Color Cycle'];
+const EFF=['Instant','Linear','Center','Edges','Wave'];
+
+function ftime(ms){
+  if(ms<0)return'never';
+  if(ms<1000)return ms+' ms';
+  if(ms<60000)return(ms/1000).toFixed(1)+' s';
+  return Math.floor(ms/60000)+'m '+Math.floor((ms%60000)/1000)+'s';
+}
+function upfmt(ms){
+  const s=Math.floor(ms/1000),m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);
+  if(d>0)return d+'d '+h%24+'h '+(m%60+'').padStart(2,'0')+'m';
+  if(h>0)return h+'h '+(m%60+'').padStart(2,'0')+'m '+(s%60+'').padStart(2,'0')+'s';
+  return m+'m '+(s%60+'').padStart(2,'0')+'s';
+}
+
+function r(k,v,vcls,dotcls){
+  return'<div class="row"><span class="k">'+k+'</span>'
+    +'<span class="v'+(vcls?' '+vcls:'')+'">'
+    +v+(dotcls!==undefined?'<span class="dot '+dotcls+'"></span>':'')
+    +'</span></div>';
+}
+function progr(pct){
+  return'<div class="bar"><div class="bar-fill" style="width:'+Math.round(pct*100)+'%"></div></div>';
+}
+function card(t,rows){return'<div class="card"><h2>'+t+'</h2>'+rows+'</div>'}
+
+async function poll(){
+  try{
+    const d=await(await fetch('/api/debug')).json();
+    document.getElementById('err').textContent='';
+    document.getElementById('ts').textContent=new Date().toLocaleTimeString();
+
+    const since=d.msSinceLastPulse;
+    const sinceOk=since>=0&&since<4000;
+    const heapKb=(d.freeHeap/1024).toFixed(1);
+
+    document.getElementById('dbg').innerHTML=
+      card('System',
+        r('Uptime',         upfmt(d.uptime))+
+        r('CPU Frequency',  d.cpuMhz+' MHz', d.cpuMhz<240?'warn':'')+
+        r('Free Heap',      heapKb+' kB',
+          d.freeHeap<50000?'danger':d.freeHeap<100000?'warn':'')+
+        r('WiFi Clients',   d.wifiClients,
+          d.wifiClients>0?'ok':'', d.wifiClients>0?'ok':'')
+      )+
+      card('Lock',
+        r('locked_car',
+          d.lockedCar?'LOCKED':'Unlocked',
+          d.lockedCar?'danger':'ok',
+          d.lockedCar?'danger':'ok')+
+        r('Lock FSM State',
+          FSM[d.lockFsmState]||d.lockFsmState,
+          d.lockFsmState===2?'danger':d.lockFsmState>0?'warn':'')+
+        r('Posledný impulz',
+          since<0?'žiadny':ftime(since)+' ago',
+          sinceOk?'ok':since<0?'':'warn',
+          sinceOk?'ok':since<0?'':'warn')+
+        r('Timeout (5 s)',   '5 000 ms')
+      )+
+      card('GPIO Piny',
+        r('GPIO32  Interior ADC',
+          String(d.pin32adc),
+          d.pin32adc<=2000?'ok':'warn')+
+        r('GPIO33  BackLight ADC',
+          String(d.pin33adc),
+          d.pin33adc<=2000?'ok':'warn')+
+        r('GPIO34  Button',
+          d.pin34dig?'HIGH':'LOW','',
+          d.pin34dig?'ok':'')+
+        r('GPIO35  Lock Diode',
+          d.pin35dig?'HIGH':'LOW','',
+          d.pin35dig?'ok':'')+
+        r('GPIO22  Relay',
+          d.relayOut?'HIGH – zapnutý':'LOW – vypnutý',
+          d.relayOut?'ok':'danger',
+          d.relayOut?'ok':'danger')
+      )+
+      card('LED Pásy',
+        r('Dashboard',
+          (d.dashShouldBeOn?'ON':'OFF')+' | bri: '+d.dashActiveBri,
+          d.dashShouldBeOn?'ok':'',
+          d.dashShouldBeOn?'ok':'')+
+        (d.dashAnimActive
+          ?'<div class="row"><span class="k">Dash Animácia</span>'
+            +'<span class="v warn">'+Math.round(d.dashAnimProgress*100)+'%</span></div>'
+            +progr(d.dashAnimProgress)
+          :r('Dash Animácia','idle'))+
+        r('Dash Fade',
+          d.dashFadeActive?'prebieha':'idle',
+          d.dashFadeActive?'warn':'')+
+        r('Undercar',
+          (d.underShouldBeOn?'ON':'OFF')+' | bri: '+d.underActiveBri,
+          d.underShouldBeOn?'ok':'',
+          d.underShouldBeOn?'ok':'')+
+        (d.underAnimActive
+          ?'<div class="row"><span class="k">Under Animácia</span>'
+            +'<span class="v warn">'+Math.round(d.underAnimProgress*100)+'%</span></div>'
+            +progr(d.underAnimProgress)
+          :r('Under Animácia','idle'))
+      )+
+      card('Nastavenia &amp; Senzor',
+        r('Dash Mode',      DASH[d.dashMode]||d.dashMode)+
+        r('Underglow',      d.underOn?'ON':'OFF', d.underOn?'ok':'')+
+        r('Interior Light', d.interiorLight?'detekované':'nie',
+          d.interiorLight?'ok':'',
+          d.interiorLight?'ok':'')+
+        r('Continuous Eff', CONT[d.contEffect]||'?')+
+        r('NVS Dirty',
+          d.settingsDirty?'pending save':'clean',
+          d.settingsDirty?'warn':'')
+      );
+  }catch(e){
+    document.getElementById('err').textContent='Chyba: '+e.message;
+  }
+}
+poll();
+setInterval(poll,1000);
+</script>
+</body>
+</html>
+)rawliteral";
+
 #endif // WEBUI_H
