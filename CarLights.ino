@@ -146,14 +146,29 @@ void loadProfiles() {
 // Forward declaration for animation helper used below
 void startAnimation(AnimState& a, bool turningOn);
 
-// ISR pre červenú LOCK diódu – počíta nábežné hrany
-// Debounce 50 ms: odmietne šumové pulzy z ADC (GPIO32/33 na rovnakom ADC1 bloku)
+// ISR pre lock diódu – aktívna LOW (pull-up, impulz ide ku zemi).
+// Reaguje na obe hrany (CHANGE): meria šírku LOW impulzu a počíta len
+// tie, ktoré sú dlhšie ako LOCK_MIN_PULSE_MS – krátke hroty = šum.
+// Medzi dvoma počítanými impulzmi musí uplynúť LOCK_ISR_DEBOUNCE_MS.
+static volatile uint32_t isrPulseStartMs = 0;
+
 void IRAM_ATTR lockDiodeISR() {
-  static uint32_t lastPulseMs = 0;
+  static uint32_t lastCountedMs = 0;
   uint32_t now = millis();
-  if (now - lastPulseMs >= 50) {
-    lockPulseCount++;
-    lastPulseMs = now;
+
+  if (digitalRead(LOCK_DIODE_INPUT_PIN) == LOW) {
+    // Začiatok impulzu – signál klesol ku zemi
+    isrPulseStartMs = now;
+  } else {
+    // Koniec impulzu – signál sa vrátil na HIGH; over šírku a debounce
+    if (isrPulseStartMs > 0) {
+      uint32_t width = now - isrPulseStartMs;
+      isrPulseStartMs = 0;
+      if (width >= LOCK_MIN_PULSE_MS && now - lastCountedMs >= LOCK_ISR_DEBOUNCE_MS) {
+        lockPulseCount++;
+        lastCountedMs = now;
+      }
+    }
   }
 }
 
@@ -615,8 +630,8 @@ void setup() {
   digitalWrite(LED_CONVERTER_RELAY_PIN, HIGH);  // relé zapnuté hneď po štarte
   pinMode(LOCK_DIODE_INPUT_PIN, INPUT);
 
-  // Prerušovanie na nábežnú hranu červenej diódy vo dverách
-  attachInterrupt(digitalPinToInterrupt(LOCK_DIODE_INPUT_PIN), lockDiodeISR, RISING);
+  // Prerušovanie na obe hrany – ISR meria šírku LOW impulzu (aktívna LOW)
+  attachInterrupt(digitalPinToInterrupt(LOCK_DIODE_INPUT_PIN), lockDiodeISR, CHANGE);
 
   // NVS – načítaj uložené nastavenia a profily
   prefs.begin("carlights", false);
@@ -672,12 +687,12 @@ void handleLockState() {
         markDirty();
         lockFsmTimerMs    = millis();
         lockFsmState      = LOCK_FSM_WAIT_RELAY_OFF;
-        Serial.printf("[LOCK] Zamknuté – savedDashMode=%d, strip→OFF, relay LOW za 2s\n", savedDashMode);
+        Serial.printf("[LOCK] Zamknuté – savedDashMode=%d, strip→OFF, relay LOW za %dms\n", savedDashMode, LOCK_RELAY_DELAY_MS);
       }
       break;
 
     case LOCK_FSM_WAIT_RELAY_OFF:
-      if (millis() - lockFsmTimerMs >= 2000) {
+      if (millis() - lockFsmTimerMs >= LOCK_RELAY_DELAY_MS) {
         digitalWrite(LED_CONVERTER_RELAY_PIN, LOW);
         server.stop();
         MDNS.end();
@@ -709,12 +724,12 @@ void handleLockState() {
         setupWebServer();
         lockFsmTimerMs = millis();
         lockFsmState   = LOCK_FSM_WAIT_RESTORE;
-        Serial.println("[LOCK] Odomknuté – CPU 240 MHz | relay HIGH | WiFi AP ON | strip obnov za 2s");
+        Serial.printf("[LOCK] Odomknuté – CPU 240 MHz | relay HIGH | WiFi AP ON | strip obnov za %dms\n", LOCK_RELAY_DELAY_MS);
       }
       break;
 
     case LOCK_FSM_WAIT_RESTORE:
-      if (millis() - lockFsmTimerMs >= 2000) {
+      if (millis() - lockFsmTimerMs >= LOCK_RELAY_DELAY_MS) {
         settings.dashMode = savedDashMode;
         markDirty();
         lockFsmState = LOCK_FSM_IDLE;

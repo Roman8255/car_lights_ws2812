@@ -16,6 +16,20 @@
 #define DASH_CENTER         70    // Stred pre efekty (medzi ľavou a pravou časťou)
 #define UNDER_CENTER        20
 
+// ====== Lock FSM Timing ======
+// Oneskorenie medzi vypnutím pásku a vypnutím zdroja (zamykanie)
+// a medzi zapnutím zdroja a zapnutím pásku (odomykanie)
+#define LOCK_RELAY_DELAY_MS 500
+
+// ====== Lock Diode ISR – filtrovanie impulzov ======
+// Signál je aktívne LOW: normálne HIGH, pri impulze ide ku zemi.
+// Platný impulz musí trvať aspoň LOCK_MIN_PULSE_MS (kratšie = šum).
+// LOCK_ISR_DEBOUNCE_MS: minimálna medzera medzi dvoma počítanými impulzmi
+// (reálne impulzy zamku sú od seba ≥ 200 ms, takže 150 ms bezpečne prepustí
+//  všetky platné a zároveň odmietne šumové opakovania v rámci jedného burstu).
+#define LOCK_MIN_PULSE_MS    15   // ms – kratší impulz = šum, ignoruj
+#define LOCK_ISR_DEBOUNCE_MS 150  // ms – minimálna medzera medzi impulzmi
+
 // ====== Interior Light Detection ======
 #define INTERIOR_THRESHOLD  2000  // ADC prah (0-4095), uprav podľa senzora
 
